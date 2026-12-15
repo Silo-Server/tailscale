@@ -14,6 +14,7 @@ import (
 
 	"tailscale.com/disco"
 	"tailscale.com/envknob"
+	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/net/packet"
 	"tailscale.com/net/stun"
 	"tailscale.com/tailcfg"
@@ -359,6 +360,182 @@ func TestDirectPathRecoveryNewEndpoint(t *testing.T) {
 	}
 }
 
+// recoveryTestCurAddr returns the CurAddr that the status reports for de, as
+// UpdateStatus fills it, with a DERP home as every real peer has. The home is
+// set only for the read, so the pings that the test provokes go to UDP only.
+func recoveryTestCurAddr(de *endpoint) string {
+	de.c.mu.Lock()
+	defer de.c.mu.Unlock()
+	de.mu.Lock()
+	de.derpAddr = netip.AddrPortFrom(tailcfg.DerpMagicIPAddr, 1)
+	de.lastSendExt = mono.Now()
+	de.mu.Unlock()
+	defer func() {
+		de.mu.Lock()
+		de.derpAddr = netip.AddrPort{}
+		de.mu.Unlock()
+	}()
+	var ps ipnstate.PeerStatus
+	de.populatePeerStatus(&ps)
+	return ps.CurAddr
+}
+
+func TestDirectPathRecoveryStatusKeepsTheTrustedPath(t *testing.T) {
+	recoveryTestTimeouts(t)
+	newAddr := netip.MustParseAddrPort("192.0.2.2:5678")
+	addNewEndpoint := func(de *endpoint, source string) {
+		switch source {
+		case "netmap":
+			de.mu.Lock()
+			de.setEndpointsLocked(views.SliceOf([]netip.AddrPort{de.bestAddr.ap, newAddr}))
+			de.mu.Unlock()
+		case "callmemaybe":
+			de.handleCallMeMaybe(&disco.CallMeMaybe{MyNumber: []netip.AddrPort{de.bestAddr.ap, newAddr}})
+		case "ping":
+			de.addCandidateEndpoint(newAddr, stun.NewTxID())
+		}
+		// Revalidation sets the trust end to now, and the fake clock has not moved,
+		// so the path still counts as trusted. Let one tick pass.
+		time.Sleep(time.Nanosecond)
+		synctest.Wait()
+	}
+	for _, source := range []string{"netmap", "callmemaybe", "ping"} {
+		for _, row := range []string{"trusted", "trust-ends", "untrusted"} {
+			t.Run(source+"/"+row, func(t *testing.T) {
+				recoverySynctest(t, func(t *testing.T) {
+					_, de, _ := recoveryTestEndpoint(t, true)
+					best := de.bestAddr.ap.String()
+					trustEnd := mono.Now().Add(time.Second)
+					de.mu.Lock()
+					switch row {
+					case "trust-ends":
+						de.trustBestAddrUntil = trustEnd
+					case "untrusted":
+						de.trustBestAddrUntil = mono.Now().Add(-time.Second)
+					}
+					de.mu.Unlock()
+					addNewEndpoint(de, source)
+					want := best
+					if row == "untrusted" {
+						want = ""
+					}
+					if got := recoveryTestCurAddr(de); got != want {
+						t.Errorf("right after the new endpoint: CurAddr=%q, want %q", got, want)
+					}
+					switch row {
+					case "trusted":
+						time.Sleep(4 * time.Second)
+						synctest.Wait()
+						if got := recoveryTestCurAddr(de); got != best {
+							t.Errorf("4s into the revalidation: CurAddr=%q, want %q", got, best)
+						}
+					case "trust-ends":
+						time.Sleep(trustEnd.Sub(mono.Now()))
+						synctest.Wait()
+						if got := recoveryTestCurAddr(de); got != best {
+							t.Errorf("when its trust would have ended: CurAddr=%q, want %q", got, best)
+						}
+						time.Sleep(time.Millisecond)
+						synctest.Wait()
+						de.mu.Lock()
+						retained := de.bestAddr.ap.String() == best
+						de.mu.Unlock()
+						if got := recoveryTestCurAddr(de); got != "" || !retained {
+							t.Errorf("past the end of its trust: CurAddr=%q, best retained=%t, want empty and true", got, retained)
+						}
+					}
+				})
+			})
+		}
+	}
+	for _, source := range []string{"netmap", "callmemaybe", "ping"} {
+		t.Run(source+"/armed-liveness-deadline-caps-the-hold", func(t *testing.T) {
+			recoverySynctest(t, func(t *testing.T) {
+				_, de, _ := recoveryTestEndpoint(t, true)
+				best := de.bestAddr.ap.String()
+				// An unanswered heartbeat to the trusted path is pending; its
+				// liveness deadline is max(1s, 3*latency) = 1s after it was sent.
+				start := mono.Now()
+				de.mu.Lock()
+				de.firstUnansweredAt = start
+				de.mu.Unlock()
+				addNewEndpoint(de, source)
+				if got := recoveryTestCurAddr(de); got != best {
+					t.Errorf("right after the new endpoint: CurAddr=%q, want %q", got, best)
+				}
+				time.Sleep(start.Add(time.Second).Sub(mono.Now()))
+				synctest.Wait()
+				if got := recoveryTestCurAddr(de); got != best {
+					t.Errorf("at the liveness deadline: CurAddr=%q, want %q", got, best)
+				}
+				time.Sleep(time.Millisecond)
+				synctest.Wait()
+				de.mu.Lock()
+				retained := de.bestAddr.ap.String() == best
+				de.mu.Unlock()
+				if got := recoveryTestCurAddr(de); got != "" || !retained {
+					t.Errorf("past the liveness deadline: CurAddr=%q, best retained=%t, want empty and true", got, retained)
+				}
+			})
+		})
+	}
+	t.Run("disco-change-ends-the-hold", func(t *testing.T) {
+		recoverySynctest(t, func(t *testing.T) {
+			_, de, _ := recoveryTestEndpoint(t, true)
+			best := de.bestAddr.ap.String()
+			addNewEndpoint(de, "netmap")
+			if got := recoveryTestCurAddr(de); got != best {
+				t.Fatalf("before the disco change: CurAddr=%q, want %q", got, best)
+			}
+			de.mu.Lock()
+			de.changedActiveDiscoLocked()
+			retained := de.bestAddr.ap.String() == best
+			de.mu.Unlock()
+			if got := recoveryTestCurAddr(de); got != "" || !retained {
+				t.Errorf("after the disco change: CurAddr=%q, best retained=%t, want empty and true", got, retained)
+			}
+		})
+	})
+	t.Run("ping-timeout-clears-a-dead-path", func(t *testing.T) {
+		recoverySynctest(t, func(t *testing.T) {
+			_, de, _ := recoveryTestEndpoint(t, true)
+			addNewEndpoint(de, "netmap")
+			time.Sleep(pingTimeoutDuration)
+			synctest.Wait()
+			de.mu.Lock()
+			cleared := !de.bestAddr.ap.IsValid()
+			de.mu.Unlock()
+			if got := recoveryTestCurAddr(de); got != "" || !cleared {
+				t.Errorf("after the pings timed out: CurAddr=%q, best cleared=%t, want empty and true", got, cleared)
+			}
+		})
+	})
+	t.Run("rebind-ends-the-hold", func(t *testing.T) {
+		recoverySynctest(t, func(t *testing.T) {
+			_, de, _ := recoveryTestEndpoint(t, true)
+			addNewEndpoint(de, "netmap")
+			de.noteConnectivityChange()
+			time.Sleep(time.Nanosecond) // see addNewEndpoint
+			synctest.Wait()
+			if got := recoveryTestCurAddr(de); got != "" {
+				t.Errorf("after a rebind: CurAddr=%q, want empty", got)
+			}
+		})
+	})
+	t.Run("pong-from-the-new-endpoint", func(t *testing.T) {
+		recoverySynctest(t, func(t *testing.T) {
+			_, de, _ := recoveryTestEndpoint(t, true)
+			now := mono.Now()
+			addNewEndpoint(de, "netmap")
+			time.Sleep(50 * time.Millisecond)
+			recoveryTestPong(t, de, newAddr, now, 0)
+			if got := recoveryTestCurAddr(de); got != newAddr.String() {
+				t.Errorf("after the new endpoint validated: CurAddr=%q, want %q", got, newAddr)
+			}
+		})
+	})
+}
+
 func TestDirectPathRecoveryAnnouncesEndpoints(t *testing.T) {
 	for _, row := range []string{"changed", "unchanged", "option-off", "no-recipients"} {
 		t.Run(row, func(t *testing.T) {
@@ -487,7 +664,7 @@ func TestDirectPathRecoveryLiveness(t *testing.T) {
 				other := netip.MustParseAddrPort("192.0.2.2:5678")
 				de.endpointState[other] = &endpointState{index: 1, lastPing: mono.Now()}
 				start, best := mono.Now(), de.bestAddr
-				if err := de.send([][]byte{make([]byte, packet.GeneveFixedHeaderLength+4)}, packet.GeneveFixedHeaderLength); err != nil {
+				if err := de.send(0, [][]byte{make([]byte, packet.GeneveFixedHeaderLength+4)}, packet.GeneveFixedHeaderLength, false); err != nil {
 					t.Fatal(err)
 				}
 				if state := recoveryTestLivenessState(de); state.lastSendData != start {
@@ -654,7 +831,7 @@ func TestDirectPathRecoveryLiveness(t *testing.T) {
 			}
 			recoveryTestPong(t, de, other, mono.Now().Add(-time.Millisecond), 0)
 			// Episode alone uses the normal cadence; a new data send restarts fast beats.
-			if err := de.send([][]byte{make([]byte, packet.GeneveFixedHeaderLength+4)}, packet.GeneveFixedHeaderLength); err != nil {
+			if err := de.send(0, [][]byte{make([]byte, packet.GeneveFixedHeaderLength+4)}, packet.GeneveFixedHeaderLength, false); err != nil {
 				t.Fatal(err)
 			}
 			time.Sleep(500 * time.Millisecond)
@@ -682,7 +859,7 @@ func TestDirectPathRecoveryLiveness(t *testing.T) {
 				case "disabled":
 					de.heartbeatDisabled = true
 				}
-				if err := de.send([][]byte{make([]byte, packet.GeneveFixedHeaderLength+4)}, packet.GeneveFixedHeaderLength); err != nil {
+				if err := de.send(0, [][]byte{make([]byte, packet.GeneveFixedHeaderLength+4)}, packet.GeneveFixedHeaderLength, false); err != nil {
 					t.Fatal(err)
 				}
 				time.Sleep(500 * time.Millisecond)
@@ -1709,11 +1886,13 @@ func TestUpdateDiscoKey(t *testing.T) {
 	zero := key.DiscoPublic{}
 
 	tests := []struct {
-		name          string
-		setup         func(de *endpoint)
-		newKey        key.DiscoPublic
-		wantChanged   bool
-		wantActiveKey key.DiscoPublic
+		name           string
+		setup          func(de *endpoint)
+		newKey         key.DiscoPublic
+		wantChanged    bool
+		wantActiveKey  key.DiscoPublic
+		wantTsmpActive bool
+		wantTSMPKey    key.DiscoPublic
 	}{
 		{
 			name:          "first-key-set",
@@ -1748,9 +1927,43 @@ func TestUpdateDiscoKey(t *testing.T) {
 					tsmpActive: true,
 				})
 			},
-			newKey:        dk3,
+			newKey:         dk3,
+			wantChanged:    true,
+			wantActiveKey:  dk2,
+			wantTsmpActive: true,
+			wantTSMPKey:    dk2,
+		},
+		{
+			name: "control-key-matches-active-tsmp-key",
+			setup: func(de *endpoint) {
+				de.disco.Store(&endpointDisco{
+					controlKey: dk1, controlShort: dk1.ShortString(),
+					tsmpKey: dk2, tsmpShort: dk2.ShortString(),
+					tsmpActive: true,
+				})
+			},
+			newKey:         dk2,
+			wantChanged:    true,
+			wantActiveKey:  dk2,
+			wantTsmpActive: true,
+			wantTSMPKey:    dk2,
+		},
+		{
+			// Control and the active TSMP key are the same key. A later
+			// control rotation is a peer restart: prefer the new control
+			// key and keep the retired TSMP material.
+			name: "equal-control-and-tsmp-key-rotates",
+			setup: func(de *endpoint) {
+				de.disco.Store(&endpointDisco{
+					controlKey: dk1, controlShort: dk1.ShortString(),
+					tsmpKey: dk1, tsmpShort: dk1.ShortString(),
+					tsmpActive: true,
+				})
+			},
+			newKey:        dk2,
 			wantChanged:   true,
 			wantActiveKey: dk2,
+			wantTSMPKey:   dk1,
 		},
 		{
 			name: "control-key-cleared-tsmp-present",
@@ -1761,9 +1974,11 @@ func TestUpdateDiscoKey(t *testing.T) {
 					tsmpActive: false,
 				})
 			},
-			newKey:        zero,
-			wantChanged:   true,
-			wantActiveKey: dk2,
+			newKey:         zero,
+			wantChanged:    true,
+			wantActiveKey:  dk2,
+			wantTsmpActive: true,
+			wantTSMPKey:    dk2,
 		},
 		{
 			name: "control-key-cleared-no-tsmp",
@@ -1786,8 +2001,15 @@ func TestUpdateDiscoKey(t *testing.T) {
 			if got := de.updateDiscoKey(tt.newKey); got != tt.wantChanged {
 				t.Errorf("expected de.updateDiscoKey()=%t, got %t", tt.wantChanged, got)
 			}
-			if got := de.disco.Load().key(); got != tt.wantActiveKey {
+			gotDisco := de.disco.Load()
+			if got := gotDisco.key(); got != tt.wantActiveKey {
 				t.Errorf("active key: got %v, want %v", got, tt.wantActiveKey)
+			}
+			if got := gotDisco.tsmpIsActive(); got != tt.wantTsmpActive {
+				t.Errorf("tsmpActive: got %t, want %t", got, tt.wantTsmpActive)
+			}
+			if got := gotDisco.keyFromTSMP(); got != tt.wantTSMPKey {
+				t.Errorf("tsmp key: got %v, want %v", got, tt.wantTSMPKey)
 			}
 		})
 	}
@@ -1892,28 +2114,57 @@ func TestUpdateFromNodeChangedActiveDisco(t *testing.T) {
 
 	tests := []struct {
 		name           string
-		initialControl key.DiscoPublic
+		initial        *endpointDisco
 		netmapKey      key.DiscoPublic
 		wantCalled     bool
+		wantActiveKey  key.DiscoPublic
+		wantTsmpActive bool
 	}{
 		{
-			name:           "control-key-changes-fires",
-			initialControl: dk1,
-			netmapKey:      dk2,
-			wantCalled:     true,
+			name:          "control-key-changes-fires",
+			initial:       &endpointDisco{controlKey: dk1, controlShort: dk1.ShortString()},
+			netmapKey:     dk2,
+			wantCalled:    true,
+			wantActiveKey: dk2,
 		},
 		{
-			name:           "control-key-unchanged-no-fire",
-			initialControl: dk1,
+			name:          "control-key-unchanged-no-fire",
+			initial:       &endpointDisco{controlKey: dk1, controlShort: dk1.ShortString()},
+			netmapKey:     dk1,
+			wantCalled:    false,
+			wantActiveKey: dk1,
+		},
+		{
+			// Control and the active TSMP key match, then control rotates.
+			// updateFromNode must follow that new key and drop discovery trust.
+			name: "equal-tsmp-active-rotates-fires",
+			initial: &endpointDisco{
+				controlKey: dk1, controlShort: dk1.ShortString(),
+				tsmpKey: dk1, tsmpShort: dk1.ShortString(),
+				tsmpActive: true,
+			},
+			netmapKey:     dk2,
+			wantCalled:    true,
+			wantActiveKey: dk2,
+		},
+		{
+			name: "equal-tsmp-active-unchanged-no-fire",
+			initial: &endpointDisco{
+				controlKey: dk1, controlShort: dk1.ShortString(),
+				tsmpKey: dk1, tsmpShort: dk1.ShortString(),
+				tsmpActive: true,
+			},
 			netmapKey:      dk1,
 			wantCalled:     false,
+			wantActiveKey:  dk1,
+			wantTsmpActive: true,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			de := &endpoint{c: &Conn{logf: func(string, ...any) {}}}
-			de.disco.Store(&endpointDisco{controlKey: tt.initialControl, controlShort: tt.initialControl.ShortString()})
+			de.disco.Store(tt.initial)
 
 			// Set a future trustBestAddrUntil so we can detect if it was zeroed.
 			de.trustBestAddrUntil = mono.Now().Add(time.Hour)
@@ -1929,6 +2180,13 @@ func TestUpdateFromNodeChangedActiveDisco(t *testing.T) {
 			}
 			if !tt.wantCalled && addrUntil != before {
 				t.Errorf("trustBestAddrUntil unexpectedly changed from %v to %v", before, addrUntil)
+			}
+			gotDisco := de.disco.Load()
+			if got := gotDisco.key(); got != tt.wantActiveKey {
+				t.Errorf("active key: got %v, want %v", got, tt.wantActiveKey)
+			}
+			if got := gotDisco.tsmpIsActive(); got != tt.wantTsmpActive {
+				t.Errorf("tsmpActive: got %t, want %t", got, tt.wantTsmpActive)
 			}
 		})
 	}

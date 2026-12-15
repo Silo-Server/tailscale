@@ -25,9 +25,14 @@ func (c *Conn) DERPDataSuppressed() int64 { return c.derpDataSuppressed.Load() }
 // including on replacement sockets after a rebind.
 func (c *Conn) SupportsDF() bool { return c.quicDontFragment != nil }
 
-// CapEndpoints selects at most max endpoints, with STUN and port-mapped
-// addresses first, then IPv4, then IPv6. Order within each group is stable.
-// It does not mutate eps. A non-positive max returns no endpoints.
+// CapEndpoints selects at most max endpoints, with STUN, STUN local-port,
+// port-mapped and explicitly configured addresses first, then IPv4, then IPv6.
+// Order within each group is stable. It does not mutate eps. A non-positive max
+// returns no endpoints.
+//
+// Priority follows each entry's type. An explicitly configured address that
+// equals an earlier [tailcfg.EndpointLocal] entry is listed once, as that local
+// entry, and keeps the lower priority.
 func CapEndpoints(eps []tailcfg.Endpoint, max int) []tailcfg.Endpoint {
 	if max <= 0 {
 		return nil
@@ -37,7 +42,7 @@ func CapEndpoints(eps []tailcfg.Endpoint, max int) []tailcfg.Endpoint {
 		for _, ep := range eps {
 			priority := 2
 			switch ep.Type {
-			case tailcfg.EndpointSTUN, tailcfg.EndpointSTUN4LocalPort, tailcfg.EndpointPortmapped:
+			case tailcfg.EndpointSTUN, tailcfg.EndpointSTUN4LocalPort, tailcfg.EndpointPortmapped, tailcfg.EndpointExplicitConf:
 				priority = 0
 			default:
 				if ep.Addr.Addr().Is4() {

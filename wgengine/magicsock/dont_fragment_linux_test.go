@@ -4,6 +4,7 @@
 package magicsock
 
 import (
+	"fmt"
 	"syscall"
 	"testing"
 
@@ -41,17 +42,18 @@ func TestQUICDontFragmentOnRebind(t *testing.T) {
 			{&c.pconn4, unix.IPPROTO_IP, unix.IP_MTU_DISCOVER},
 			{&c.pconn6, unix.IPPROTO_IPV6, unix.IPV6_MTU_DISCOVER},
 		} {
-			raw, err := socket.c.SyscallConn()
+			err := socket.c.controlEach(func(fd uintptr) error {
+				got, err := unix.GetsockoptInt(int(fd), socket.level, socket.opt)
+				if err != nil {
+					return err
+				}
+				if got != unix.IP_PMTUDISC_DO {
+					return fmt.Errorf("DF after bind %d: got %d, want %d", i, got, unix.IP_PMTUDISC_DO)
+				}
+				return nil
+			})
 			if err != nil {
 				t.Fatal(err)
-			}
-			var got int
-			var sockErr error
-			if err := raw.Control(func(fd uintptr) { got, sockErr = unix.GetsockoptInt(int(fd), socket.level, socket.opt) }); err != nil {
-				t.Fatal(err)
-			}
-			if sockErr != nil || got != unix.IP_PMTUDISC_DO {
-				t.Fatalf("DF after bind %d: got %d err=%v, want %d", i, got, sockErr, unix.IP_PMTUDISC_DO)
 			}
 		}
 		if i == 0 {

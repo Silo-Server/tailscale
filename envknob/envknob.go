@@ -426,8 +426,13 @@ func SSHIgnoreTailnetPolicy() bool { return Bool("TS_DEBUG_SSH_IGNORE_TAILNET_PO
 // TKASkipSignatureCheck reports whether to skip node-key signature checking for development.
 func TKASkipSignatureCheck() bool { return Bool("TS_UNSAFE_SKIP_NKS_VERIFICATION") }
 
+// assumeNetworkUp is read once, at package initialization. AssumeNetworkUp sits
+// on the per-packet send path, where an os.Getenv per call costs more than the
+// cached read. Changes made through [Setenv] still show up.
+var assumeNetworkUp = RegisterBool("TS_ASSUME_NETWORK_UP_FOR_TEST")
+
 // AssumeNetworkUp reports whether to assume network connectivity for development.
-func AssumeNetworkUp() bool { return Bool("TS_ASSUME_NETWORK_UP_FOR_TEST") }
+func AssumeNetworkUp() bool { return assumeNetworkUp() }
 
 // App returns the tailscale app type of this instance, if set via
 // TS_INTERNAL_APP env var. TS_INTERNAL_APP can be used to set app type for
@@ -704,4 +709,23 @@ func IPCVersion() string {
 		return v
 	}
 	return version.Long()
+}
+
+// MaxQueues limits the amount of tun and magicsock queues to open. The value
+// is capped by GOMAXPROCS and can be overridden by TS_DEBUG_MAX_QUEUES.
+//
+// Each extra queue means allocating a goroutine and related buffers, and brings
+// diminishing returns in performance (which also only apply to nodes speaking
+// with multiple concurrent peers), so we stop scaling at a sane default max:
+// 16.
+//
+// TODO(illotum): 16 is conservative. On a subnet router peering with 256
+// concurrent clients TX grows ~6x with 16 queues, and ~10x with 128. RX is
+// capped by someting else and doesn't scale with more queues at all. This value
+// may and should be reevaluated after other performance improvements.
+func MaxQueues() int {
+	if n, ok := LookupInt("TS_DEBUG_MAX_QUEUES"); ok {
+		return max(1, n)
+	}
+	return min(16, runtime.GOMAXPROCS(0))
 }
