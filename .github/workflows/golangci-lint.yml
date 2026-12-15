@@ -28,6 +28,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -39,9 +42,8 @@ jobs:
         with:
           version: v2.14.0
 
-          # Show only new issues if it's a pull request.
-          only-new-issues: true
-
-          # Loading packages with a cold cache takes a while:
-          args: --timeout=10m
-          
+          # GitHub cannot serve a pull request diff above 300 files. Use the
+          # local merge base on PRs and lint all files on manual runs.
+          args: >-
+            --timeout=10m
+            ${{ github.event_name == 'pull_request' && format('--new-from-merge-base={0}', github.event.pull_request.base.sha) || '' }}
