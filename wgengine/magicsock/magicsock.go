@@ -1700,29 +1700,33 @@ func (c *Conn) sendUDPBatch(flow int, addr epAddr, buffs [][]byte, offset int) (
 	if !hasUDPTransport {
 		return false, errNoUDP
 	}
-	isIPv6 := false
+	var pc *RebindingUDPConn
 	switch {
 	case addr.ap.Addr().Is4():
+		pc = &c.pconn4
 	case addr.ap.Addr().Is6():
-		isIPv6 = true
+		pc = &c.pconn6
 	default:
 		panic("bogus sendUDPBatch addr type")
 	}
-	gen := c.localDenyGen()
-	if isIPv6 {
-		err = c.pconn6.WriteWireGuardBatchTo(flow, buffs, addr, offset)
-	} else {
-		err = c.pconn4.WriteWireGuardBatchTo(flow, buffs, addr, offset)
-	}
-	if err != nil {
+	// A split segment train can be larger than a socket write batch.
+	for batch := range slices.Chunk(buffs, batching.MaximumWriteBatchSize) {
+		gen := c.localDenyGen()
+		err = pc.WriteWireGuardBatchTo(flow, batch, addr, offset)
+		if err == nil {
+			continue
+		}
 		if errGSO, ok := errors.AsType[neterror.ErrUDPGSODisabled](err); ok {
 			c.logf("magicsock: %s", errGSO.Error())
-			err = errGSO.RetryErr
-		} else {
-			c.maybeRebindOnSendError(gen, addr.ap.Addr(), err)
+			if errGSO.RetryErr == nil {
+				continue
+			}
+			return false, errGSO.RetryErr
 		}
+		c.maybeRebindOnSendError(gen, addr.ap.Addr(), err)
+		return false, err
 	}
-	return err == nil, err
+	return true, nil
 }
 
 // sendUDP sends UDP packet b to ipp.

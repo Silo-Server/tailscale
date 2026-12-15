@@ -14,10 +14,12 @@ import (
 	"testing/synctest"
 
 	wgconn "github.com/tailscale/wireguard-go/conn"
+	"tailscale.com/net/batching"
 	"tailscale.com/net/packet"
 	"tailscale.com/tailcfg"
 	"tailscale.com/tstime/mono"
 	"tailscale.com/types/key"
+	"tailscale.com/types/nettype"
 )
 
 // The tests reach the new methods through interfaces, so that this package
@@ -208,6 +210,34 @@ func TestSendSegmentsSocketDecliningATrainGetsSeparateDatagrams(t *testing.T) {
 			t.Errorf("outboundBytesIPv4Total = %d, want %d", got, want)
 		}
 	})
+}
+
+type segmentBatchRecorder struct {
+	*bindReceiveBatchTestConn
+	sizes []int
+}
+
+func (r *segmentBatchRecorder) WriteBatchTo(buffs [][]byte, _ netip.AddrPort, _ packet.GeneveHeader, _ int) error {
+	r.sizes = append(r.sizes, len(buffs))
+	return nil
+}
+
+func TestSendUDPBatchSplitsLongTrain(t *testing.T) {
+	if !hasUDPTransport {
+		t.Skip("UDP transport unavailable")
+	}
+	sock := &segmentBatchRecorder{bindReceiveBatchTestConn: &bindReceiveBatchTestConn{newBindReceiveTestConn(t)}}
+	defer sock.Close()
+	c := new(Conn)
+	c.pconn4.setConnLocked([]nettype.PacketConn{sock}, 1, "", nil)
+	const maxBatch = batching.MaximumWriteBatchSize
+	buffs := make([][]byte, 2*maxBatch+1)
+	if sent, err := c.sendUDPBatch(0, epAddr{ap: segmentsDirectAddr}, buffs, packet.GeneveFixedHeaderLength); err != nil || !sent {
+		t.Fatalf("sendUDPBatch = %v, %v", sent, err)
+	}
+	if want := []int{maxBatch, maxBatch, 1}; !slices.Equal(sock.sizes, want) {
+		t.Errorf("batch sizes = %v, want %v", sock.sizes, want)
+	}
 }
 
 func TestSendSegmentsDERPGetsSeparateDatagrams(t *testing.T) {

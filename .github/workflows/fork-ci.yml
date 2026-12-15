@@ -24,6 +24,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: false
       - run: go build ./...
       # Upstream vets with its own analyzer set (cmd/vet), not the default one.
       - run: go build -o "$RUNNER_TEMP/vettool" tailscale.com/cmd/vet
@@ -45,6 +46,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: 1.27.5
+          cache: false
       - name: Point shunpike at this commit
         working-directory: shunpike
         run: go mod edit -replace tailscale.com=../fork && go mod tidy
