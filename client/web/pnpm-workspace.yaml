@@ -18,16 +18,6 @@ minimumReleaseAgeIgnoreMissingTime: false
 # Fail if a package's trust level (e.g. trusted publishing / provenance) has
 # decreased compared to its earlier releases.
 trustPolicy: no-downgrade
-# undici-types 6.19.3-6.21.0 were published by the same maintainer as the
-# surrounding releases but without provenance, which trips no-downgrade. Exclude
-# only the exact version we lock (inherited from the old yarn.lock).
-#
-# vite 5.4.20 and 5.4.21 (used by vitest) were published by vitebot with
-# provenance but not via trusted publishing, so no-downgrade would otherwise
-# fall back to 5.4.19, losing dev server fs.deny security fixes.
-trustPolicyExclude:
-  - undici-types@6.21.0
-  - vite@5.4.21
 
 # Re-check minimumReleaseAge and trustPolicy against lockfile entries on every
 # install, so a hand-edited lockfile can't bypass them.
@@ -62,3 +52,6 @@ frozenLockfile: true
 overrides:
   "@typescript-eslint/eslint-plugin": ^6.2.1
   "@typescript-eslint/parser": ^6.2.1
+  "minimatch@9": ^11.0.8
+  # Drop the obsolete rimraf and glob chain in the ESLint 8 cache.
+  "eslint@8>file-entry-cache": 8.0.0

@@ -3,8 +3,8 @@
 
 // Type definitions need to be manually imported for dts-bundle-generator to
 // discover them.
-/// <reference path="../types/esbuild.d.ts" />
-/// <reference path="../types/wasm_js.d.ts" />
+/// <reference path="../types/esbuild.d.ts" preserve="true" />
+/// <reference path="../types/wasm_js.d.ts" preserve="true" />
 
 import "../wasm_exec"
 import wasmURL from "./main.wasm"

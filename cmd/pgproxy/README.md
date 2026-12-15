@@ -11,4 +11,3 @@ If community fork(s) emerge, we'll link from here.
 
 If you want the old code, it's [still in git](https://raw.githubusercontent.com/tailscale/tailscale/d45c5ddfbbc1bb6ded8e3e9a15af9ece78bb4744/cmd/pgproxy/pgproxy.go)
 or installable via `go install tailscale.com/cmd/pgproxy@d45c5ddfbbc1b`.
-

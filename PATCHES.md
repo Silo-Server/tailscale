@@ -1,7 +1,7 @@
 # Tailscale Patches
 
-Module: `tailscale.com`. Base: Tailscale `v1.106.1`, commit
-`ca97d565daae99bf53b1f45f28c36ee081a14f04`. Go: `1.27.4`.
+Module: `tailscale.com`. Base: Tailscale `v1.106.6`, commit
+`bd219a1824803eebe7d61aa7454d94c684f2d22d`. Go: `1.27.5`.
 
 This fork carries the changes that shunpike needs from Tailscale's
 magicsock and DERP client. Shunpike connects peers over direct UDP paths
@@ -10,6 +10,8 @@ those connections, and it keeps relayed data denied unless the embedding
 application permits the peer.
 
 ## Tags and History
+
+This fork incorporates the patch series from [darthShadow/tailscale v1.106.1-shunpike.6](https://github.com/darthShadow/tailscale/tree/v1.106.1-shunpike.6). The tag history and commit layout below describe that source series.
 
 The fork tag format is `<upstream-version>-shunpike.<n>`.
 
@@ -25,7 +27,7 @@ The fork tag format is `<upstream-version>-shunpike.<n>`.
 - `v1.106.1-shunpike.2` adds the local network patch, and
   `v1.106.1-shunpike.3` adds the denial fact patch. Both tags keep the commits
   they were published with.
-- `main` regroups all of these patches, and adds T14 and T15, into the seven
+- `v1.106.1-shunpike.6` regroups all of these patches, and adds T14 and T15, into the seven
   commits of Commit Layout. Its Go code differs from `v1.106.1-shunpike.3` by
   T14 and T15 only.
 
@@ -62,7 +64,7 @@ environment-variable reads or research counters.
 
 ## Commit Layout
 
-`main` holds one commit per unit on Tailscale `v1.106.1`, in this order:
+`v1.106.1-shunpike.6` holds one commit per unit on Tailscale `v1.106.1`, in this order:
 
 1. ci: `.github/workflows/fork-ci.yml` only.
 2. DERP: T1 and T5.
@@ -85,8 +87,8 @@ branch; published tags never move.
 ## Dependencies
 
 The fork uses upstream `github.com/tailscale/wireguard-go`
-`v0.0.0-20261121000637-a8c4fbf26d6c`, commit
-`a8c4fbf26d6c5a18b4275dac8e8a967af8a075d6`. It carries no wireguard-go
+`v0.0.0-20261204003109-5d2f71d36889`, commit
+`5d2f71d368893e2a40c8e58ebedce5ebc42d0d00`. It carries no wireguard-go
 replacement.
 
 ## Checks

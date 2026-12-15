@@ -47,18 +47,18 @@ jobs:
       matrix: ${{ steps.list.outputs.matrix }}
     steps:
       - name: Check out code
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # ./tool/go downloads and extracts the tsgo toolchain on a cold runner.
       # go.toolchain.rev names an immutable release, so an exact hit is enough.
       - name: Cache tsgo toolchain
-        uses: actions/cache@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/tsgo
           key: natlab-tsgo-${{ runner.os }}-${{ hashFiles('go.toolchain.rev') }}
 
       - name: Cache Go modules
-        uses: actions/cache@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/go/pkg/mod
           key: natlab-gomod-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
@@ -66,7 +66,7 @@ jobs:
       # Saved at the end of the job. The run_id suffix makes each save unique,
       # and restore-keys finds an earlier one.
       - name: Restore Go build cache
-        uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/go-build
           key: natlab-gobuild-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.run_id }}
@@ -78,7 +78,7 @@ jobs:
       # SHAs), so it survives across workflow runs and is invalidated only
       # when a new image source is added.
       - name: Cache cloud VM images
-        uses: actions/cache@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/tailscale/vmtest/images
           key: natlab-vmimages-${{ hashFiles('tstest/natlab/vmtest/images.go') }}
@@ -89,7 +89,7 @@ jobs:
       # also get the cache.
       - name: Cache gokrazy VM image
         id: gokrazy-cache
-        uses: actions/cache@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: gokrazy/natlabapp.qcow2
           key: natlab-gokrazy-${{ github.sha }}
@@ -110,12 +110,10 @@ jobs:
         run: |
           ./tool/go run ./tstest/natlab/vmtest/cmd/natlabprep
 
-      # This also builds the minimal-feature gokrazy variants, which warms
-      # the Go build cache for their tagged tailscale and tailscaled.
-      - name: Build gokrazy VM images
+      - name: Build gokrazy VM image
         if: steps.gokrazy-cache.outputs.cache-hit != 'true'
         run: |
-          ./tool/go run ./tstest/natlab/vmtest/cmd/natlabprep --gokrazy
+          make -C gokrazy natlab
 
       # No Go source imports this module, so nothing above fetches it. Pulling
       # it here puts it in the module cache the matrix jobs restore.
@@ -150,7 +148,7 @@ jobs:
         # single-test-per-matrix-job model. They stay runnable locally.
         run: |
           set -euo pipefail
-          exclude='^(TestGrid|TestPair|TestMatrix|TestPortmapRenew|TestVnetPerf.*)$'
+          exclude='^(TestGrid|TestPair|TestVnetPerf.*)$'
           tmp=$(mktemp)
           for pkg_dir in tstest/natlab/vmtest; do
             pkg="./${pkg_dir}/"
@@ -180,7 +178,7 @@ jobs:
       # seed later runs and natlab-basic.
       - name: Save Go build cache
         if: always()
-        uses: actions/cache/save@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/go-build
           key: natlab-gobuild-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.run_id }}
@@ -196,17 +194,17 @@ jobs:
         include: ${{ fromJson(needs.prepare.outputs.matrix) }}
     steps:
       - name: Check out code
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Restore the Go caches before anything invokes ./tool/go.
       - name: Restore tsgo toolchain
-        uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/tsgo
           key: natlab-tsgo-${{ runner.os }}-${{ hashFiles('go.toolchain.rev') }}
 
       - name: Restore Go modules
-        uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/go/pkg/mod
           key: natlab-gomod-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
@@ -214,7 +212,7 @@ jobs:
       # An exact hit means prepare saved during this run. Otherwise
       # restore-keys falls back to the most recent earlier entry.
       - name: Restore Go build cache
-        uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/go-build
           key: natlab-gobuild-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.run_id }}
@@ -240,13 +238,13 @@ jobs:
       # strict for the gokrazy cache (e.g. a non-fatal cache eviction
       # between prepare and us); we just rebuild on miss instead.
       - name: Restore cloud VM images
-        uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/tailscale/vmtest/images
           key: natlab-vmimages-${{ hashFiles('tstest/natlab/vmtest/images.go') }}
 
       - name: Restore gokrazy VM image
-        uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: gokrazy/natlabapp.qcow2
           key: natlab-gokrazy-${{ github.sha }}

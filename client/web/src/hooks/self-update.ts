@@ -52,7 +52,7 @@ export function useInstallUpdate(currentVersion: string, cv?: VersionInfo) {
     let tsAwayForPolls = 0
     let updateMessagesRead = 0
 
-    let timer: NodeJS.Timeout | undefined
+    let timer: ReturnType<typeof setTimeout> | undefined
 
     function poll() {
       apiFetch<UpdateProgress[]>("/local/v0/update/progress", "GET")

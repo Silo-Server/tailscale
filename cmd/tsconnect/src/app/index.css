@@ -1,7 +1,7 @@
 /* Copyright (c) Tailscale Inc & contributors */
 /* SPDX-License-Identifier: BSD-3-Clause */
 
-@import "xterm/css/xterm.css";
+@import "@xterm/xterm/css/xterm.css";
 
 @tailwind base;
 @tailwind components;
